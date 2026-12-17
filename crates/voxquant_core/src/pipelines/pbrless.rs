@@ -1,18 +1,23 @@
 //! The PBR-less pipeline.
 //!
-//! Stores only a color per-voxel. No support for emission.
+//! Stores a color and an optional emissive color per-voxel. For emissive
+//! materials the color will be the emissive color.
 use crate::pipelines::{TriangleSampler, VertexData, VoxelPipeline};
 use crate::scene::Interpolate;
 use crate::scene::{MaterialTexturing, Triangle, TriangleTextureData};
 
 pub use image::RgbaImage;
 
-/// A voxel with an associated color.
+/// A voxel with an associated color and optional emissive color.
 ///
 /// Used with the `pbrless` pipeline
 #[derive(Clone, Copy)]
 pub struct Voxel {
     pub color: [u8; 4],
+    /// Emissive color of the voxel. `[0, 0, 0]` if the voxel is not
+    /// emissive. When non-zero, `color` is the emissive color rather
+    /// than the base color.
+    pub emissive: [u8; 3],
 }
 
 /// A vertex with some associated color and UV (if present) data.
@@ -73,7 +78,7 @@ pub struct Material {
     /// discarded. If not present, no discarding will happen.
     pub alpha_threshold: Option<u8>,
     /// The base color of the material. If the material is emissive,
-    /// this will be the color of its emissive texture.
+    /// this will be the emissive factor instead.
     pub base_color: [u8; 4],
     /// Whether the material is emissive
     pub emissive: bool,
@@ -89,6 +94,7 @@ pub struct TriangleData<'a> {
     vert_colors: [[u8; 4]; 3],
     albedo_texture: Option<TriangleTextureData<'a>>,
     alpha_threshold: Option<u8>,
+    is_emissive: bool,
 }
 
 impl<'a> TriangleSampler<'a> for TriangleData<'a> {
@@ -128,7 +134,13 @@ impl<'a> TriangleSampler<'a> for TriangleData<'a> {
             return None;
         }
 
-        Some(Voxel { color })
+        let emissive = if self.is_emissive {
+            [color[0], color[1], color[2]]
+        } else {
+            [0; 3]
+        };
+
+        Some(Voxel { color, emissive })
     }
 }
 
@@ -155,6 +167,7 @@ impl VoxelPipeline for Pipeline {
             albedo_texture,
             vert_colors: triangle.unpack(|v| multiply_colors(v.color, material.base_color)),
             alpha_threshold: material.alpha_threshold,
+            is_emissive: material.emissive,
         }
     }
 }

@@ -48,6 +48,8 @@ impl GltfPipeline for pbrless::Pipeline {
             gltf::material::AlphaMode::Blend => Some(250),
         };
 
+        let pbr = mat.pbr_metallic_roughness();
+
         let emissive = mat.emissive_factor().into_iter().any(|c| c > 0.0);
 
         let base_color = if emissive {
@@ -55,18 +57,21 @@ impl GltfPipeline for pbrless::Pipeline {
 
             [r, g, b, 255]
         } else {
-            mat.pbr_metallic_roughness()
-                .base_color_factor()
-                .map(|r| (r * 255.0) as u8)
+            pbr.base_color_factor().map(|r| (r * 255.0) as u8)
         };
 
-        let albedo_info = mat
-            .pbr_metallic_roughness()
-            .base_color_texture()
-            .or_else(|| {
-                mat.pbr_specular_glossiness()
-                    .and_then(|spectral| spectral.diffuse_texture())
-            });
+        // `pbrless` has no separate emission channel, so for emissive
+        // materials we use the emissive texture as the color texture
+        // (multiplied by the emissive factor in `base_color`).
+        let albedo_info = if emissive {
+            mat.emissive_texture().or_else(|| pbr.base_color_texture())
+        } else {
+            pbr.base_color_texture()
+        }
+        .or_else(|| {
+            mat.pbr_specular_glossiness()
+                .and_then(|spectral| spectral.diffuse_texture())
+        });
 
         let (texturing, texturing_extras) = if let Some(info) = albedo_info {
             let (tex, ext) = crate::get_texture_data(&info, image_data)?;
