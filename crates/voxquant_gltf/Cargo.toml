@@ -15,6 +15,7 @@ gltf = { version = "1.4", default-features = false, features = [
     "import",
     "utils",
     "KHR_materials_pbrSpecularGlossiness",
+    "KHR_materials_emissive_strength",
 ] }
 
 clap = { workspace = true, optional = true, features = ["derive"] }

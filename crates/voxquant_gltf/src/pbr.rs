@@ -22,15 +22,17 @@ impl GltfPipeline for pbr::Pipeline {
             pbr::Material {
                 texturing: None,
                 metallic_roughness_texture: None,
+                emissive_texture: None,
                 alpha_threshold: None,
                 base_color: [255, 255, 255, 255],
                 metallic_factor: 1.0,
                 roughness_factor: 1.0,
-                emissive: false,
+                emissive_factor: [0.0; 3],
             },
             GltfMaterialExtras {
                 texturing: None,
                 orm_texturing: None,
+                emissive_texturing: None,
             },
         )
     }
@@ -48,22 +50,21 @@ impl GltfPipeline for pbr::Pipeline {
             gltf::material::AlphaMode::Blend => Some(250),
         };
 
-        let emissive = mat.emissive_factor().into_iter().any(|c| c > 0.0);
-
         let pbr = mat.pbr_metallic_roughness();
+
+        let emissive_factor = mat
+            .emissive_factor()
+            .map(|c| c * mat.emissive_strength().unwrap_or(1.0));
 
         let base_color = pbr.base_color_factor().map(|r| (r * 255.0) as u8);
 
         let metallic_factor = pbr.metallic_factor();
         let roughness_factor = pbr.roughness_factor();
 
-        let albedo_info = mat
-            .emissive_texture()
-            .or_else(|| pbr.base_color_texture())
-            .or_else(|| {
-                mat.pbr_specular_glossiness()
-                    .and_then(|s| s.diffuse_texture())
-            });
+        let albedo_info = pbr.base_color_texture().or_else(|| {
+            mat.pbr_specular_glossiness()
+                .and_then(|s| s.diffuse_texture())
+        });
 
         let (texturing, texturing_extras) = if let Some(info) = albedo_info {
             let (tex, ext) = get_texture_data(&info, image_data)?;
@@ -80,19 +81,29 @@ impl GltfPipeline for pbr::Pipeline {
                 (None, None)
             };
 
+        let (emissive_texture, emissive_extras) =
+            if let Some(info) = mat.emissive_texture() {
+                let (tex, ext) = get_texture_data(&info, image_data)?;
+                (Some(tex), Some(ext))
+            } else {
+                (None, None)
+            };
+
         Ok((
             pbr::Material {
                 texturing,
                 metallic_roughness_texture,
+                emissive_texture,
                 alpha_threshold,
                 base_color,
                 metallic_factor,
                 roughness_factor,
-                emissive,
+                emissive_factor,
             },
             GltfMaterialExtras {
                 texturing: texturing_extras,
                 orm_texturing: orm_extras,
+                emissive_texturing: emissive_extras,
             },
         ))
     }
@@ -101,6 +112,7 @@ impl GltfPipeline for pbr::Pipeline {
         extras
             .texturing
             .as_ref()
+            .or(extras.emissive_texturing.as_ref())
             .or(extras.orm_texturing.as_ref())
             .map_or(0, |tex| tex.tex_coord)
     }
@@ -111,4 +123,5 @@ pub struct GltfMaterialExtras {
     /// this will contain the texturing extras
     texturing: Option<GltfTexturingExtras>,
     orm_texturing: Option<GltfTexturingExtras>,
+    emissive_texturing: Option<GltfTexturingExtras>,
 }

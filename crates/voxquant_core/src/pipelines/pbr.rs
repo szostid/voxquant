@@ -8,20 +8,22 @@ use crate::scene::{MaterialTexturing, Triangle, TriangleTextureData};
 
 pub use image::RgbaImage;
 
-/// A voxel with an associated color.
+/// A voxel with associated PBR properties.
 ///
-/// Used with the `pbrless` pipeline
+/// Used with the `pbr` pipeline
 #[derive(Clone, Copy)]
 pub struct Voxel {
     pub color: [u8; 4],
     pub normal: [f32; 3],
     pub metallic: f32,
     pub roughness: f32,
+    /// Emissive color of the voxel. `[0.0; 3]` if the voxel is not emissive.
+    pub emissive: [f32; 3],
 }
 
-/// A vertex with some associated color and UV (if present) data.
+/// A vertex with some associated color, normal and UV (if present) data.
 ///
-/// Used with the `pbrless` pipeline
+/// Used with the `pbr` pipeline
 #[derive(Debug, Clone, Copy)]
 pub struct Vertex {
     /// Position of the vertex.
@@ -82,16 +84,19 @@ pub struct Material {
     pub texturing: Option<MaterialTexturing>,
     /// glTF ORM map: Green = Roughness, Blue = Metallic
     pub metallic_roughness_texture: Option<MaterialTexturing>,
+    /// Emissive texture of the material. Multiplied by
+    /// [`emissive_factor`](Self::emissive_factor).
+    pub emissive_texture: Option<MaterialTexturing>,
     /// The color alpha threshold below which any voxels should be
     /// discarded. If not present, no discarding will happen.
     pub alpha_threshold: Option<u8>,
-    /// The base color of the material. If the material is emissive,
-    /// this will be the color of its emissive texture.
+    /// The base color of the material.
     pub base_color: [u8; 4],
     pub metallic_factor: f32,
     pub roughness_factor: f32,
-    /// Whether the material is emissive
-    pub emissive: bool,
+    /// Emissive color of the material, multiplied by the emissive
+    /// texture (if present). `[0.0; 3]` if the material is not emissive.
+    pub emissive_factor: [f32; 3],
 }
 
 #[inline]
@@ -106,9 +111,11 @@ pub struct TriangleData<'a> {
 
     albedo_texture: Option<TriangleTextureData<'a>>,
     orm_texture: Option<TriangleTextureData<'a>>,
+    emissive_texture: Option<TriangleTextureData<'a>>,
 
     metallic_factor: f32,
     roughness_factor: f32,
+    emissive_factor: [f32; 3],
     alpha_threshold: Option<u8>,
 }
 
@@ -134,6 +141,7 @@ impl<'a> TriangleSampler<'a> for TriangleData<'a> {
 
         let mut metallic = self.metallic_factor;
         let mut roughness = self.roughness_factor;
+        let mut emissive = self.emissive_factor;
 
         if let Some(TriangleTextureData {
             texture,
@@ -179,11 +187,30 @@ impl<'a> TriangleSampler<'a> for TriangleData<'a> {
             metallic *= orm_pixel[2] as f32 / 255.0;
         }
 
+        if let Some(TriangleTextureData {
+            texture,
+            uvs,
+            wrap: [wrap_u, wrap_v],
+        }) = &self.emissive_texture
+        {
+            let mut uv = Interpolate::interpolate(*uvs, bary);
+            uv[0] = wrap_u.apply(uv[0]);
+            uv[1] = wrap_v.apply(uv[1]);
+
+            let (w, h) = texture.dimensions();
+            let x = (((w - 1) as f32) * uv[0]) as u32;
+            let y = (((h - 1) as f32) * uv[1]) as u32;
+
+            let emissive_pixel = texture.get_pixel(x, y).0;
+            emissive = std::array::from_fn(|i| emissive[i] * emissive_pixel[i] as f32 / 255.0);
+        }
+
         Some(Voxel {
             color,
             normal,
             metallic,
             roughness,
+            emissive,
         })
     }
 }
@@ -214,14 +241,21 @@ impl VoxelPipeline for Pipeline {
             .as_ref()
             .map(|data| data.as_triangle(uvs));
 
+        let emissive_texture = material
+            .emissive_texture
+            .as_ref()
+            .map(|data| data.as_triangle(uvs));
+
         TriangleData {
             albedo_texture,
             orm_texture,
+            emissive_texture,
             vert_colors: triangle.unpack(|v| multiply_colors(v.color, material.base_color)),
             vert_normals: triangle.unpack(|v| v.normal),
             alpha_threshold: material.alpha_threshold,
             metallic_factor: material.metallic_factor,
             roughness_factor: material.roughness_factor,
+            emissive_factor: material.emissive_factor,
         }
     }
 }
